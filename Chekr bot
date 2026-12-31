@@ -1,0 +1,92 @@
+cd exora-panel-bot
+npm init -y
+npm install firebase-admin telegraf axios dotenv
+require('dotenv').config();
+const axios = require('axios');
+const admin = require('firebase-admin');
+const { Telegraf } = require('telegraf');
+
+const TOKEN = process.env.TOKEN;
+const FIREBASE_URL = process.env.FIREBASE_URL;
+
+if (!TOKEN || !FIREBASE_URL) {
+  console.log("❌ .env में TOKEN और FIREBASE_URL डालो!");
+  process.exit(1);
+}
+
+admin.initializeApp({ databaseURL: FIREBASE_URL });
+
+const bot = new Telegraf(TOKEN);
+
+// ==================== CHANNEL JOIN ====================
+const REQUIRED_CHANNELS = ['your_channel_username']; // admin panel में बाद में change
+
+bot.command('start', async (ctx) => {
+  const user = ctx.from.username || ctx.from.first_name;
+  const userId = ctx.from.id;
+
+  await admin.database().ref(`users/${userId}`).update({ username: user, joined: Date.now() });
+
+  let joined = true;
+  for (let ch of REQUIRED_CHANNELS) {
+    try {
+      await ctx.telegram.getChat(ch);
+    } catch {
+      joined = false;
+      break;
+    }
+  }
+
+  if (!joined) {
+    return ctx.reply(`❌ पहले Channel join कर लो!\n\n${REQUIRED_CHANNELS.join('\n')}`);
+  }
+
+  ctx.reply(`✅ Service: LIVE\n\nWelcome to your private analysis workspace.\n\nPaste Firebase/panel link!`);
+});
+
+// ==================== PANEL CREATE ====================
+bot.command('panel', async (ctx) => {
+  const link = ctx.message.text.split(' ').slice(1).join(' ');
+  if (!link) return ctx.reply('Usage: /panel https://your-vercel.app/...');
+
+  const userId = ctx.from.id;
+  const user = ctx.from.username || ctx.from.first_name;
+  const panelName = `Exora - ${user}`;
+
+  let online = 0;
+  try {
+    const res = await axios.get(link, { timeout: 8000 });
+    online = res.data.online || res.data.connected || 0;
+  } catch {}
+
+  const panelData = {
+    url: link,
+    userId,
+    username: user,
+    online: online,
+    offline: 0,
+    created: Date.now(),
+    status: 'active'
+  };
+
+  await admin.database().ref(`panels/${userId}`).set(panelData);
+  await admin.database().ref(`users/${userId}/panels`).push(panelData);
+
+  ctx.reply(`✅ Panel Created!\n\n**${panelName}**\nOnline: \( {online}\n \){link}\n\nCopy Link`);
+});
+
+// ==================== DATABASE BUTTON ====================
+bot.command('database', (ctx) => {
+  const consoleLink = FIREBASE_URL.replace('https://', 'https://console.firebase.google.com/project/').replace('-default-rtdb.firebaseio.com', '');
+  ctx.reply(`🔗 **Database खोलने के लिए click करो:**\n\n${consoleLink}`);
+});
+
+// ==================== ADMIN PANEL ====================
+bot.command('admin', (ctx) => {
+  if (ctx.from.id !== 'YOUR_ADMIN_ID') return ctx.reply('❌ Admin only');
+  ctx.reply(`🔑 ADMIN PANEL\n\nDatabase Button + Channels + Users List`);
+});
+
+// ==================== START ====================
+bot.launch();
+console.log('✅ Exora Panel Bot LIVE! (एक ही file में सब)');
